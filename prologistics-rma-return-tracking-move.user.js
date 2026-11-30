@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Prologistics – RMA – Return Tracking pod Closing Notification
 // @namespace    https://github.com/kimcichon-beliani/prologistics-tampermonkey-scripts
-// @version      1.6.1
-// @description  Przenosi tabelę "Return tracking numbers", formularz Tracking #/Update oraz przyciski "Label for client" i "Return prices" (razem z tabelą cen po kliknięciu) pod przycisk "Closing Notification" na rma.php – bez tabeli "Tracking numbers" i bez "New driver task"
+// @version      1.7.0
+// @description  Przenosi tabelę "Return tracking numbers", formularz zwrotów (Tracking # / Shipping method # / Article # / Label / Update Return tracking numbers) oraz przyciski "Label for client" i "Return prices" (razem z tabelą cen po kliknięciu) pod przycisk "Closing Notification" na rma.php – bez tabeli "Tracking numbers" i bez "New driver task"
 // @author       kimrioter
 // @match        https://www.prologistics.info/rma.php*
 // @grant        none
@@ -16,6 +16,12 @@
 
     const PREFIX = '[TM script by kimrioter]';
     const BOX_ID = 'kr-rma-moved-box';
+
+    // Od aktualizacji (XI 2026) strona ma stałe id – szukamy najpierw po nich
+    const RETURN_TITLE_ID = 'return_tracking_numbers'; // <td> z nagłówkiem tabeli zwrotów
+    const RETURN_FORM_ID = 'rtn_add';                  // formularz Tracking # / Shipping / Article / Label
+    const UPDATE_LABELS = ['Update Return tracking numbers', 'Update'];
+    const SLOT_ATTR = 'data-kr-slot';
 
     const HARD_STOP = [
         'Attached documents',
@@ -91,6 +97,17 @@
         return null;
     }
 
+    // Nowy układ: po id; stary układ: po tekście nagłówka
+    function findReturnTableNow() {
+        const cell = document.getElementById(RETURN_TITLE_ID);
+        const byId = cell && cell.closest('table');
+        if (byId) return byId;
+        const titleEl = findSmallestByText('Return tracking numbers');
+        return titleEl ? findReturnTable(titleEl) : null;
+    }
+
+    const findUpdateButtons = () => UPDATE_LABELS.flatMap(findButtonsByLabel);
+
     const isDirty = t =>
         PACKING_MARKERS.some(m => t.includes(m)) ||
         t.includes('Return tracking numbers') ||
@@ -102,7 +119,7 @@
 
     // Wariant A: istnieje czysty wspólny kontener – bierzemy go w całości
     function findFormWrapper() {
-        for (const btn of findButtonsByLabel('Update')) {
+        for (const btn of findUpdateButtons()) {
             let el = btn;
             for (let i = 0; i < 8 && el && el !== document.body; i++) {
                 const t = txt(el);
@@ -121,7 +138,7 @@
             .sort((a, b) => txt(a).length - txt(b).length)[0];
         if (!label) return null;
 
-        const update = findButtonsByLabel('Update').find(btn =>
+        const update = findUpdateButtons().find(btn =>
             label.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING);
         if (!update) return null;
 
@@ -157,7 +174,11 @@
         return nodes;
     }
 
-    const findTrackingForm = () => findFormWrapper() || findFormRange();
+    function findTrackingForm() {
+        const byId = document.getElementById(RETURN_FORM_ID);
+        if (byId) return [byId];
+        return findFormWrapper() || findFormRange();
+    }
 
     /* ------------------------------------------------------------------ */
     /*  Przenoszenie                                                       */
@@ -519,6 +540,58 @@
         return box;
     }
 
+    // Odtwarza układ strony: <table><tr><td>[tabela zwrotów]</td></tr><tr><td>[formularz]</td></tr></table>.
+    // Nowy JS strony wypełnia tabelę zwrotów, szukając jej względem formularza
+    // (wspólna tabela-rodzic) – gdy rozdzielimy je bez tej "skorupy", tabela zostaje pusta.
+    function buildShell(returnTable) {
+        const outer = returnTable.parentElement && returnTable.parentElement.closest('table');
+        const table = document.createElement('table');
+        if (outer && outer.className) table.className = outer.className;
+        table.style.cssText = 'width: 100%';
+        const tbody = document.createElement('tbody');
+        const slot = name => {
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 2;
+            td.setAttribute(SLOT_ATTR, name);
+            tr.appendChild(td);
+            tbody.appendChild(tr);
+            return td;
+        };
+        const tableCell = slot('table');
+        const formCell = slot('form');
+        table.appendChild(tbody);
+        return { table, tableCell, formCell };
+    }
+
+    // Jeśli strona przerysuje sekcję i wstawi świeżą tabelę/formularz w starym miejscu,
+    // podmieniamy nimi to, co siedzi w boxie (stara kopia mogłaby zostać pusta)
+    function adoptFresh() {
+        const box = document.getElementById(BOX_ID);
+        if (!box) return;
+
+        const tableSlot = box.querySelector('[' + SLOT_ATTR + '="table"]');
+        const freshCell = [...document.querySelectorAll('[id="' + RETURN_TITLE_ID + '"]')]
+            .find(c => !box.contains(c));
+        const freshTable = freshCell && freshCell.closest('table');
+        if (tableSlot && freshTable && !freshTable.contains(box)) {
+            preserveFormOwnership(freshTable);
+            tableSlot.replaceChildren(freshTable);
+            normalize(freshTable);
+            log('Strona przerysowała tabelę zwrotów – podmieniono ją w boxie.');
+        }
+
+        const formSlot = box.querySelector('[' + SLOT_ATTR + '="form"]');
+        const freshForm = [...document.querySelectorAll('[id="' + RETURN_FORM_ID + '"]')]
+            .find(f => !box.contains(f));
+        if (formSlot && freshForm && !freshForm.contains(box)) {
+            formSlot.replaceChildren();
+            appendNodes(formSlot, [freshForm], 6);
+            normalize(freshForm);
+            log('Formularz zwrotów pojawił się poza boxem – przeniesiono go.');
+        }
+    }
+
     function normalize(node) {
         if (!node || node.nodeType !== 1) return;
         const fix = el => {
@@ -541,25 +614,24 @@
         const closingBtn = findButtonByLabel('Closing Notification');
         if (!closingBtn) return false;
 
-        const titleEl = findSmallestByText('Return tracking numbers');
-        if (!titleEl) return false;
-
-        const returnTable = findReturnTable(titleEl);
+        const returnTable = findReturnTableNow();
         if (!returnTable) return false;
 
         // Formularz namierzamy PRZED przenoszeniem tabeli, żeby DOM się nie zmienił pod nogami
         const formNodes = findTrackingForm();
 
         const box = buildBox(closingBtn);
+        const shell = buildShell(returnTable);
+        box.appendChild(shell.table);
 
         // 1. Tabela zwrotów
         preserveFormOwnership(returnTable);
-        box.appendChild(returnTable);
+        shell.tableCell.appendChild(returnTable);
         normalize(returnTable);
 
-        // 2. Formularz Tracking # / Update – pod tabelą
+        // 2. Formularz Tracking # / Update – pod tabelą, w tej samej tabeli-skorupie
         if (formNodes && formNodes.length && !formNodes.some(n => box.contains(n))) {
-            appendNodes(box, formNodes, 6);
+            appendNodes(shell.formCell, formNodes, 6);
             formNodes.forEach(normalize);
             log('Przeniesiono formularz Tracking #/Update (' + formNodes.length + ' węzeł/y).');
         } else if (!formNodes) {
@@ -576,6 +648,14 @@
     /* ------------------------------------------------------------------ */
     /*  Start + obserwator                                                 */
     /* ------------------------------------------------------------------ */
+
+    // Stały, lekki strażnik – działa przez cały czas życia strony
+    let adoptPending = false;
+    new MutationObserver(() => {
+        if (adoptPending) return;
+        adoptPending = true;
+        setTimeout(() => { adoptPending = false; adoptFresh(); }, 50);
+    }).observe(document.body, { childList: true, subtree: true });
 
     if (run()) return;
 
