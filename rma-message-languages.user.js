@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Prologistics – Ticket message languages (RMA)
 // @namespace    https://github.com/kimcichon-beliani/prologistics-tampermonkey-scripts
-// @version      1.3.0
+// @version      1.5.0
 // @description  Detects the language of red and green messages in an RMA ticket and shows a language summary
 // @author       kimrioter
 // @match        https://www.prologistics.info/rma.php*
@@ -25,10 +25,13 @@
     // Automatyczne wiadomości systemowe (można je wykluczyć z podsumowania checkboxem)
     const SYSTEM_PATTERNS = [
         /^the files were sent to customer/i,
+        /^files have been attached/i,
     ];
 
     // ------------------------------------------------------------------
     // Języki: nazwa, flaga, najczęstsze słowa i charakterystyczne znaki
+    // Kraje: AT, BE, CH, CZ, DE, ES, FR, HU, HR, IT, NL, PL, PT, RO, SE, FI, DK, NO, SK, UK
+    // → en (UK), de (AT, CH, DE), fr (BE, CH, FR), nl (BE, NL), it (CH, IT), es, pt, pl, cs, sk, hu, hr, ro, sv, da, no, fi
     // ------------------------------------------------------------------
     const LANGS = {
         en: { name: 'English', flag: '🇬🇧',
@@ -79,7 +82,9 @@
         ro: { name: 'Romanian', flag: '🇷🇴',
             words: 'și este în la un o cu nu pentru că de pe se ce mai sunt vă mulțumesc comanda bună ziua',
             chars: /[ășțâî]/g },
-        el: { name: 'Greek', flag: '🇬🇷', words: '', chars: null },
+        hr: { name: 'Croatian', flag: '🇭🇷',
+            words: 'i je u na se da za su od sa ali ili što kako hvala molim narudžba narudžbu lijep pozdrav poštovani bih smo ste nije ovo taj vaša vaše dobar dan',
+            chars: /[čćđšž]/g },
     };
 
     const UNKNOWN = { name: 'Unknown', flag: '❔' };
@@ -134,6 +139,7 @@
         if (/[łąę]/.test(text)) scores.pl += 2;
         if (/[őű]/.test(text)) scores.hu += 2;
         if (/[șțş]/.test(text)) scores.ro += 2;
+        if (/[đ]/.test(text)) scores.hr += 3;
 
         const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
         const [bestCode, bestScore] = ranked[0];
@@ -166,7 +172,8 @@
                 if (res && res[0] && res[0].confidence >= 0.6 && res[0].detectedLanguage !== 'und') {
                     let code = res[0].detectedLanguage.split('-')[0];
                     if (code === 'nb' || code === 'nn') code = 'no';
-                    return { code, confidence: res[0].confidence };
+                    if (code === 'bs' || code === 'sr') code = 'hr';
+                    if (LANGS[code]) return { code, confidence: res[0].confidence };
                 }
             } catch (e) { /* fallback poniżej */ }
         }
@@ -185,24 +192,57 @@
         return (c || '').replace(/\s+/g, '').toLowerCase();
     }
 
+    // Rozpoznanie koloru po odcieniu (różne odcienie czerwieni / zieleni, np. rgb(255, 89, 89), rgb(184, 221, 186), rgb(204, 255, 204))
+    function parseRgb(c) {
+        const m = (c || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/i);
+        if (!m) return null;
+        if (m[4] !== undefined && parseFloat(m[4]) === 0) return null; // przezroczyste
+        return [+m[1], +m[2], +m[3]];
+    }
+
     function messageType(td) {
         const bg = normalizeColor(td.style.backgroundColor || getComputedStyle(td).backgroundColor);
         if (bg === normalizeColor(COLOR_RED)) return 'red';
         if (bg === normalizeColor(COLOR_GREEN)) return 'green';
+
+        const rgb = parseRgb(bg);
+        if (!rgb) return null;
+        const [r, g, b] = rgb;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        if (max - min < 25) return null; // szare / białe
+        let h;
+        if (max === r) h = ((g - b) / (max - min)) % 6;
+        else if (max === g) h = (b - r) / (max - min) + 2;
+        else h = (r - g) / (max - min) + 4;
+        h = (h * 60 + 360) % 360;
+        if (h <= 15 || h >= 340) return 'red';
+        if (h >= 90 && h <= 160) return 'green';
         return null;
+    }
+
+    function getMessageText(td) {
+        const span = td.querySelector('span.commentText');
+        const source = span || td;
+        const clone = source.cloneNode(true);
+        clone.querySelectorAll('.tm-lang-badge, select, input, button, script, style').forEach(el => el.remove());
+        return (clone.innerText || clone.textContent || '').trim();
     }
 
     function collectMessages() {
         const out = [];
-        document.querySelectorAll('span.commentText').forEach(span => {
-            const td = span.closest('td');
-            if (!td) return;
+        const seen = new Set();
+        // Komórki ze span.commentText oraz komórki z treścią wiadomości bez tego spana
+        document.querySelectorAll('td').forEach(td => {
+            if (seen.has(td)) return;
+            if (td.closest('#tm-rma-lang-panel')) return;
+            if (td.querySelector('td, table')) return; // tylko komórki "liście"
             const type = messageType(td);
             if (!type) return;
-            const text = (span.innerText || span.textContent || '').trim();
-            if (!text) return;
+            const text = getMessageText(td);
+            if (!text || text.length < 3) return;
+            seen.add(td);
             const isSystem = SYSTEM_PATTERNS.some(p => p.test(text));
-            out.push({ span, td, type, text, isSystem });
+            out.push({ td, type, text, isSystem });
         });
         return out;
     }
@@ -285,9 +325,10 @@
         }
         const rows = Object.entries(stats).sort((a, b) => (b[1].red + b[1].green) - (a[1].red + a[1].green));
 
-        // Główny język klienta = najczęstszy język w czerwonych wiadomościach
+        // Główny język klienta = najczęstszy w czerwonych; jeśli brak czerwonych – najczęstszy w zielonych
         const redRows = rows.filter(([k, v]) => k !== 'unknown' && v.red > 0).sort((a, b) => b[1].red - a[1].red);
-        const mainCode = redRows[0] ? redRows[0][0] : null;
+        const greenRows = rows.filter(([k, v]) => k !== 'unknown' && v.green > 0).sort((a, b) => b[1].green - a[1].green);
+        const mainCode = redRows[0] ? redRows[0][0] : (greenRows[0] ? greenRows[0][0] : null);
         const mainInfo = langInfo(mainCode);
         const languagesUsed = rows.filter(([k]) => k !== 'unknown').length;
 
