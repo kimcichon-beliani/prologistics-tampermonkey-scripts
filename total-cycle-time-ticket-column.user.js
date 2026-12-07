@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Total Cycle Time – partner filter + ticket column
 // @namespace    kimrioter
-// @version      2.8.2
+// @version      2.8.3
 // @description  total_cycle_time.php: panel szybkiego wyboru partnera (Seller + Source Seller), kolumna Ticket (✔️), podsumowanie Orders / Orders from tickets pod wykresem, przyciski dat (Yesterday, Last Weekend + Mon) i kolumna Checked?
 // @author       kimrioter
 // @match        https://www.prologistics.info/total_cycle_time.php*
@@ -22,7 +22,7 @@
   const LOG = '[TM script by kimrioter]';
   const BRAND = '#750000';
   const PANEL_ID = 'tm-partner-filter-v2'; // nowe id – stare wersje używały 'tm-partner-filter'
-  const PANEL_VERSION = '2.8.2';
+  const PANEL_VERSION = '2.8.3';
 
   // ───────────────────────────────────────────────────────────────
   // PARTNER -> nazwy w liście "Source Seller" (dokładny tekst opcji).
@@ -77,7 +77,6 @@
     'Empik PL': ['Empik'],
     'Fashion Days RO': ['Fashion Days RO', 'FashionDays RO', 'Fashion Days Romania', 'FashionDays Romania'],
     'Furniture1 HU': ['Furniture1 HU'],
-    'Furniture1 LT': ['Furniture1'],
     'Galaxus CH': ['Galaxus (Beliani) CH'],
     'Gamm Vert FR': ['Gamm vert FR'],
     'Hobbybox DK': ['Hobbybox DK'],
@@ -127,7 +126,6 @@
     'PayBack DE': ['Payback DE'],
     'Praxis NL': ['Praxis NL'],
     'Robert Dyas UK': ['Robert Dyas'],
-    'Shein DE': ['Shein DE'],
     'Shopping AT': ['Shöpping AT'],
     'Temu CH': ['TEMU CH'],
     'Trademax Dropship SE': ['Trademax SE'],
@@ -153,7 +151,6 @@
     'Wolf DE': ['Supply 24 (Wolf)'],
     'Worten PT': ['Worten Marketplace'],
     'XXXLutz AT': ['XXXLutz AT'],
-    'XXXLutz CH': ['XXXLutz CH'],
     'XXXLutz CZ': ['XXXLutz CZ'],
     'XXXLutz DE': ['XXXLutz'],
     'XXXLutz HR': ['XXXLutz HR'],
