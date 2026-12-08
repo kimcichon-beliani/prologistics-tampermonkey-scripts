@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Total Cycle Time – partner filter + ticket column
 // @namespace    kimrioter
-// @version      2.8.3
+// @version      2.8.5
 // @description  total_cycle_time.php: panel szybkiego wyboru partnera (Seller + Source Seller), kolumna Ticket (✔️), podsumowanie Orders / Orders from tickets pod wykresem, przyciski dat (Yesterday, Last Weekend + Mon) i kolumna Checked?
 // @author       kimrioter
 // @match        https://www.prologistics.info/total_cycle_time.php*
@@ -22,7 +22,7 @@
   const LOG = '[TM script by kimrioter]';
   const BRAND = '#750000';
   const PANEL_ID = 'tm-partner-filter-v2'; // nowe id – stare wersje używały 'tm-partner-filter'
-  const PANEL_VERSION = '2.8.3';
+  const PANEL_VERSION = '2.8.5';
 
   // ───────────────────────────────────────────────────────────────
   // PARTNER -> nazwy w liście "Source Seller" (dokładny tekst opcji).
@@ -67,6 +67,7 @@
     'Conforama FR': ['Conforama'],
     'Conforama PT': ['CONFORAMA_PRT'],
     'Cultura FR': ['Cultura FR'],
+    'Debenhams UK': ['Debenhams UK'],
     'E-price IT': ['ePrice IT'],
     'eBay DE': ['eBay DE'],
     'eBay FR': ['Ebay FR'],
@@ -76,7 +77,6 @@
     'eMAG RO': ['eMAG RO'],
     'Empik PL': ['Empik'],
     'Fashion Days RO': ['Fashion Days RO', 'FashionDays RO', 'Fashion Days Romania', 'FashionDays Romania'],
-    'Furniture1 HU': ['Furniture1 HU'],
     'Galaxus CH': ['Galaxus (Beliani) CH'],
     'Gamm Vert FR': ['Gamm vert FR'],
     'Hobbybox DK': ['Hobbybox DK'],
@@ -166,6 +166,7 @@
   const SELLER_OVERRIDE = {
     'Wayfair UK': 'Beliani DE',
     'BV grupa SIA': 'Beliani DE',
+    'Debenhams UK': 'GB', // seller GB; dopasowanie po value lub po tekście zaczynającym się od "GB:"
   };
 
   // Dodatkowy filtr "Shipping company" (lista #shipping_company) dla wybranych partnerów.
@@ -177,6 +178,11 @@
   };
   // Opcje, którymi zarządza skrypt – przy wyborze innego partnera są zdejmowane (resztę zaznaczeń nie ruszamy)
   const SHIPPING_MANAGED = [...new Set(Object.values(SHIPPING_COMPANY).flat())].map((n) => n.replace(/\s+/g, ' ').trim().toLowerCase());
+
+  // Dodatkowe dopasowanie Source Sellera po `value` opcji (gdy nazwa się powtarza lub zmienia).
+  const SOURCE_VALUES = {
+    'Debenhams UK': ['882'],
+  };
 
   // Sellerzy, z których NIE korzystamy (wartości `value` z listy Seller) – zostaną pominięci
   const BLOCKED_SELLERS = [
@@ -208,7 +214,8 @@
     if (!sellerSel || !sourceSel) return setStatus('✖ Seller / Source Seller lists not found');
 
     const wantedNames = (PARTNERS[partner] || []).map(norm);
-    const sourceOpts = Array.from(sourceSel.options).filter((o) => wantedNames.includes(norm(o.textContent)));
+    const wantedValues = SOURCE_VALUES[partner] || [];
+    const sourceOpts = Array.from(sourceSel.options).filter((o) => wantedNames.includes(norm(o.textContent)) || wantedValues.includes(o.value));
     if (!sourceOpts.length) return setStatus(`✖ "${partner}" not found in the Source Seller list`);
 
     // Seller wyliczony z klasy opcji Source Seller
@@ -216,8 +223,15 @@
     const okSourceOpts = [];
     const sellerValues = new Set();
     sourceOpts.forEach((o) => {
-      const cls = SELLER_OVERRIDE[partner] || (o.className || '').trim();
-      const sellerOpt = Array.from(sellerSel.options).find((s) => s.value === cls);
+      let cls = SELLER_OVERRIDE[partner] || (o.className || '').trim();
+      let sellerOpt = Array.from(sellerSel.options).find((s) => s.value === cls);
+      if (!sellerOpt && SELLER_OVERRIDE[partner]) {
+        // wyjątek podany skrótem (np. "GB"): value bez wielkości liter albo tekst opcji zaczynający się od "GB:"
+        const w = norm(cls);
+        sellerOpt = Array.from(sellerSel.options).find((s) => norm(s.value) === w)
+          || Array.from(sellerSel.options).find((s) => norm(s.textContent).startsWith(w + ':'));
+        if (sellerOpt) cls = sellerOpt.value;
+      }
       if (!cls || !sellerOpt) { skipped.push(`${o.textContent.trim()} (no seller)`); return; }
       if (BLOCKED_SELLERS.includes(cls)) { skipped.push(`${o.textContent.trim()} (seller ${cls} skipped)`); return; }
       sellerValues.add(cls);
